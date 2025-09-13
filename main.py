@@ -12,6 +12,7 @@ BLACK = (0, 0, 0)
 RED = (255, 0, 0)
 GREEN = (0, 255, 0)
 BLUE = (0, 0, 255)
+YELLOW = (255, 255, 0) # For items
 
 # Player properties
 PLAYER_SPEED = 5
@@ -27,6 +28,14 @@ ENEMY_SPEED = 3
 ENEMY_SPAWN_RATE = 60 # Lower is faster, corresponds to frames
 ENEMY_SPAWN_RANDOMNESS = 18 # 0.3 seconds * 60 FPS
 
+# Item properties
+ITEM_SPEED = 2
+ITEM_DROP_CHANCE = 0.2 # 20% chance to drop an item
+
+# Item Types
+POWER_UP = 1
+SHIELD = 2
+
 # --- Classes ---
 
 class Player(pygame.sprite.Sprite):
@@ -38,6 +47,8 @@ class Player(pygame.sprite.Sprite):
         self.rect = self.image.get_rect()
         self.rect.x = PLAYER_START_X
         self.rect.y = PLAYER_START_Y
+        self.fire_rate_boost = 1 # 1 means normal fire rate
+        self.shield_active = False
 
     def update(self):
         """Update player position based on key presses."""
@@ -63,7 +74,9 @@ class Player(pygame.sprite.Sprite):
 
     def shoot(self, all_sprites, bullets):
         """Create a new bullet."""
-        if len(bullets) < MAX_BULLETS:
+        # Adjust max bullets based on fire_rate_boost (simple implementation)
+        current_max_bullets = MAX_BULLETS * self.fire_rate_boost
+        if len(bullets) < current_max_bullets:
             bullet = Bullet(self.rect.right, self.rect.centery)
             all_sprites.add(bullet)
             bullets.add(bullet)
@@ -108,6 +121,32 @@ class Enemy(pygame.sprite.Sprite):
         if self.rect.right < 0:
             self.kill()
 
+class Item(pygame.sprite.Sprite):
+    """Represents an item dropped by an enemy."""
+    def __init__(self, x, y, item_type):
+        super().__init__()
+        self.item_type = item_type
+        self.image = pygame.Surface((20, 20))
+        self.image.fill(YELLOW)
+        self.rect = self.image.get_rect()
+        self.rect.center = (x, y)
+
+    def update(self):
+        """Move the item downwards."""
+        self.rect.y += ITEM_SPEED
+        if self.rect.top > SCREEN_HEIGHT:
+            self.kill()
+
+    def apply_effect(self, player):
+        """Apply the item's effect to the player."""
+        if self.item_type == POWER_UP:
+            player.fire_rate_boost = 2 # Double fire rate
+            print("Power-up collected! Fire rate doubled!")
+        elif self.item_type == SHIELD:
+            player.shield_active = True
+            player.image.fill(BLUE) # Change player color to indicate shield
+            print("Shield collected! Player is protected!")
+
 class Star:
     """Represents a star in the background."""
     def __init__(self):
@@ -139,6 +178,7 @@ def main():
     all_sprites = pygame.sprite.Group()
     enemies = pygame.sprite.Group()
     bullets = pygame.sprite.Group()
+    items = pygame.sprite.Group() # New group for items
 
     # --- Create Game Objects ---
     player = Player()
@@ -180,11 +220,30 @@ def main():
 
         # Check for bullet-enemy collisions
         hits = pygame.sprite.groupcollide(enemies, bullets, True, True)
+        for enemy_hit_list in hits.values():
+            for enemy_hit in enemy_hit_list:
+                # Randomly drop an item
+                if random.random() < ITEM_DROP_CHANCE:
+                    item_type = random.choice([POWER_UP, SHIELD])
+                    item = Item(enemy_hit.rect.centerx, enemy_hit.rect.centery, item_type)
+                    all_sprites.add(item)
+                    items.add(item)
+
+        # Check for player-item collisions
+        items_collected = pygame.sprite.spritecollide(player, items, True)
+        for item in items_collected:
+            item.apply_effect(player)
 
         # Check for player-enemy collisions
         hits = pygame.sprite.spritecollide(player, enemies, False)
         if hits:
-            running = False # Game Over
+            if player.shield_active:
+                player.shield_active = False
+                player.image.fill(GREEN) # Revert player color
+                for enemy_hit in hits:
+                    enemy_hit.kill() # Destroy enemy that hit the shielded player
+            else:
+                running = False # Game Over
 
         # --- Draw / render ---
         screen.fill(BLACK)
