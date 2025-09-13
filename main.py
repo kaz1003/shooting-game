@@ -13,6 +13,7 @@ RED = (255, 0, 0)
 GREEN = (0, 255, 0)
 BLUE = (0, 0, 255)
 YELLOW = (255, 255, 0) # For items
+PURPLE = (128, 0, 128) # For boss
 
 # Player properties
 PLAYER_SPEED = 5
@@ -35,6 +36,16 @@ ITEM_DROP_CHANCE = 0.2 # 20% chance to drop an item
 # Item Types
 POWER_UP = 1
 SHIELD = 2
+
+# Boss properties
+BOSS_HEALTH = 100
+BOSS_SPEED = 2
+BOSS_SPAWN_COUNT = 10 # Number of enemies to defeat before boss spawns
+
+# Game States
+PLAYING = 0
+BOSS_FIGHT = 1
+GAME_OVER = 2
 
 # --- Classes ---
 
@@ -147,6 +158,35 @@ class Item(pygame.sprite.Sprite):
             player.image.fill(BLUE) # Change player color to indicate shield
             print("Shield collected! Player is protected!")
 
+class Boss(pygame.sprite.Sprite):
+    """Represents the boss enemy."""
+    def __init__(self):
+        super().__init__()
+        self.image = pygame.Surface((100, 100))
+        self.image.fill(PURPLE)
+        self.rect = self.image.get_rect()
+        self.rect.x = SCREEN_WIDTH - self.rect.width - 50
+        self.rect.y = SCREEN_HEIGHT // 2 - self.rect.height // 2
+        self.health = BOSS_HEALTH
+        self.vy = BOSS_SPEED
+
+    def update(self):
+        """Move the boss vertically."""
+        self.rect.y += self.vy
+        if self.rect.top < 0 or self.rect.bottom > SCREEN_HEIGHT:
+            self.vy *= -1
+
+    def draw_health_bar(self, screen):
+        """Draw the boss's health bar."""
+        if self.health > 0:
+            bar_width = self.rect.width
+            bar_height = 10
+            fill = (self.health / BOSS_HEALTH) * bar_width
+            outline_rect = pygame.Rect(self.rect.x, self.rect.y - bar_height - 5, bar_width, bar_height)
+            fill_rect = pygame.Rect(self.rect.x, self.rect.y - bar_height - 5, fill, bar_height)
+            pygame.draw.rect(screen, GREEN, fill_rect)
+            pygame.draw.rect(screen, WHITE, outline_rect, 2)
+
 class Star:
     """Represents a star in the background."""
     def __init__(self):
@@ -178,13 +218,19 @@ def main():
     all_sprites = pygame.sprite.Group()
     enemies = pygame.sprite.Group()
     bullets = pygame.sprite.Group()
-    items = pygame.sprite.Group() # New group for items
+    items = pygame.sprite.Group()
+    boss_group = pygame.sprite.Group() # New group for boss
 
     # --- Create Game Objects ---
     player = Player()
     all_sprites.add(player)
 
     stars = [Star() for _ in range(200)]
+
+    # --- Game State ---
+    game_state = PLAYING
+    enemies_defeated_count = 0
+    boss = None
 
     # --- Timers ---
     enemy_spawn_timer = 0
@@ -208,42 +254,83 @@ def main():
         # --- Update ---
         all_sprites.update()
 
-        # Spawn enemies
-        enemy_spawn_timer += 1
-        if enemy_spawn_timer > next_enemy_spawn:
-            enemy = Enemy()
-            all_sprites.add(enemy)
-            enemies.add(enemy)
-            enemy_spawn_timer = 0
-            next_enemy_spawn = ENEMY_SPAWN_RATE + random.randint(-ENEMY_SPAWN_RANDOMNESS, ENEMY_SPAWN_RANDOMNESS)
+        if game_state == PLAYING:
+            # Spawn enemies
+            enemy_spawn_timer += 1
+            if enemy_spawn_timer > next_enemy_spawn:
+                enemy = Enemy()
+                all_sprites.add(enemy)
+                enemies.add(enemy)
+                enemy_spawn_timer = 0
+                next_enemy_spawn = ENEMY_SPAWN_RATE + random.randint(-ENEMY_SPAWN_RANDOMNESS, ENEMY_SPAWN_RANDOMNESS)
 
+            # Check for bullet-enemy collisions
+            hits = pygame.sprite.groupcollide(enemies, bullets, True, True)
+            for enemy_hit_list in hits.values():
+                for enemy_hit in enemy_hit_list:
+                    enemies_defeated_count += 1
+                    # Randomly drop an item
+                    if random.random() < ITEM_DROP_CHANCE:
+                        item_type = random.choice([POWER_UP, SHIELD])
+                        item = Item(enemy_hit.rect.centerx, enemy_hit.rect.centery, item_type)
+                        all_sprites.add(item)
+                        items.add(item)
 
-        # Check for bullet-enemy collisions
-        hits = pygame.sprite.groupcollide(enemies, bullets, True, True)
-        for enemy_hit_list in hits.values():
-            for enemy_hit in enemy_hit_list:
-                # Randomly drop an item
-                if random.random() < ITEM_DROP_CHANCE:
-                    item_type = random.choice([POWER_UP, SHIELD])
-                    item = Item(enemy_hit.rect.centerx, enemy_hit.rect.centery, item_type)
-                    all_sprites.add(item)
-                    items.add(item)
+            # Check for boss spawn condition
+            if enemies_defeated_count >= BOSS_SPAWN_COUNT:
+                game_state = BOSS_FIGHT
+                boss = Boss()
+                all_sprites.add(boss)
+                boss_group.add(boss)
+                print("BOSS SPAWNED!")
+
+        elif game_state == BOSS_FIGHT:
+            # Check for bullet-boss collisions
+            if boss:
+                hits = pygame.sprite.spritecollide(boss, bullets, True)
+                for bullet_hit in hits:
+                    boss.health -= 10 # Reduce boss health
+                    print(f"Boss health: {boss.health}")
+                    if boss.health <= 0:
+                        boss.kill()
+                        boss = None
+                        game_state = GAME_OVER # Or transition to next level
+                        print("BOSS DEFEATED! Game Over (for now).")
+                        running = False
 
         # Check for player-item collisions
         items_collected = pygame.sprite.spritecollide(player, items, True)
         for item in items_collected:
             item.apply_effect(player)
 
-        # Check for player-enemy collisions
-        hits = pygame.sprite.spritecollide(player, enemies, False)
-        if hits:
-            if player.shield_active:
-                player.shield_active = False
-                player.image.fill(GREEN) # Revert player color
-                for enemy_hit in hits:
-                    enemy_hit.kill() # Destroy enemy that hit the shielded player
-            else:
-                running = False # Game Over
+        # Check for player-enemy collisions (only in PLAYING state)
+        if game_state == PLAYING:
+            hits = pygame.sprite.spritecollide(player, enemies, False)
+            if hits:
+                if player.shield_active:
+                    player.shield_active = False
+                    player.image.fill(GREEN) # Revert player color
+                    for enemy_hit in hits:
+                        enemy_hit.kill() # Destroy enemy that hit the shielded player
+                else:
+                    running = False # Game Over
+        elif game_state == BOSS_FIGHT:
+            if boss:
+                hits = pygame.sprite.spritecollide(player, boss_group, False)
+                if hits:
+                    if player.shield_active:
+                        player.shield_active = False
+                        player.image.fill(GREEN) # Revert player color
+                        boss.health -= 20 # Boss takes damage if player is shielded and hits it
+                        print(f"Boss health (shield hit): {boss.health}")
+                        if boss.health <= 0:
+                            boss.kill()
+                            boss = None
+                            game_state = GAME_OVER
+                            print("BOSS DEFEATED! Game Over (for now).")
+                            running = False
+                    else:
+                        running = False # Game Over
 
         # --- Draw / render ---
         screen.fill(BLACK)
@@ -254,6 +341,8 @@ def main():
             star.draw(screen)
 
         all_sprites.draw(screen)
+        if boss:
+            boss.draw_health_bar(screen)
 
         # *after* drawing everything, flip the display
         pygame.display.flip()
